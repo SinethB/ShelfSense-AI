@@ -8,6 +8,7 @@ Writes the generated CSVs to ../data/generated/ so you can also try the upload s
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -28,7 +29,7 @@ from app.schemas.core import BranchCreate, BusinessCreate
 from app.services import tenancy
 from app.workers.prediction_jobs import queue_run, run_pipeline
 
-OUT = Path(__file__).resolve().parents[2] / "data" / "generated"
+OUT = Path(os.environ.get("SEED_OUTPUT_DIR") or Path(__file__).resolve().parents[2] / "data" / "generated")
 
 
 def _import(tenant: Tenant, kind: str, df: pd.DataFrame, name: str) -> None:

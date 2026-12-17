@@ -1,0 +1,49 @@
+# Render Blueprint: API and web as Docker services. The database is Supabase Postgres (free tier),
+# which also provides Supabase Auth. See docs/deployment.md for the one-time database setup.
+# Secrets are marked `sync: false`: Render asks for them in the dashboard, and they never live in git.
+services:
+  - type: web
+    name: shelfsense-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    # Runs `alembic upgrade head` as the owner role before each deploy (needs a plan with pre-deploy
+    # commands; on the free plan run it from your machine instead, see docs/deployment.md).
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTH_MODE
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: DATABASE_URL # owner role, migrations only
+        sync: false
+      - key: DATABASE_APP_URL # shelfsense_app role: no superuser, no BYPASSRLS
+        sync: false
+      - key: CORS_ORIGINS # e.g. ["https://shelfsense-web.onrender.com"]
+        sync: false
+      - key: LOCAL_JWT_SECRET # unused in supabase mode but must not be a default value
+        generateValue: true
+      - key: LLM_API_BASE
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+
+  - type: web
+    name: shelfsense-web
+    runtime: docker
+    rootDir: web
+    plan: free
+    envVars:
+      - key: AUTH_MODE
+        value: supabase
+      - key: BACKEND_URL # the API's https URL, e.g. https://shelfsense-api.onrender.com
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false

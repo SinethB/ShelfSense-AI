@@ -1,0 +1,73 @@
+# Local full stack: Postgres + migrations + API + web.
+#   cp .env.compose.example .env && docker compose up --build
+# Then seed demo data:
+#   docker compose run --rm api python -m scripts.seed_demo
+#
+# This runs the production images with production settings except that the API's development
+# sign-in is enabled (AUTH_MODE=local, APP_ENV=staging). Do not expose it to the internet as-is.
+
+name: shelfsense
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shelfsense
+      POSTGRES_USER: shelfsense
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD in .env}
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shelfsense -d shelfsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published to the host: only the API reaches the database.
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: staging
+      DATABASE_URL: postgresql+psycopg://shelfsense:${DB_OWNER_PASSWORD}@db:5432/shelfsense
+      LOCAL_JWT_SECRET: ${LOCAL_JWT_SECRET:?set LOCAL_JWT_SECRET in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    environment:
+      APP_ENV: staging
+      AUTH_MODE: local
+      LOCAL_JWT_SECRET: ${LOCAL_JWT_SECRET}
+      # Owner URL is only used by the demo seed script; requests run as the RLS-restricted role.
+      DATABASE_URL: postgresql+psycopg://shelfsense:${DB_OWNER_PASSWORD}@db:5432/shelfsense
+      DATABASE_APP_URL: postgresql+psycopg://shelfsense_app:${DB_APP_PASSWORD}@db:5432/shelfsense
+      CORS_ORIGINS: '["http://localhost:3000"]'
+      LLM_API_BASE: ${LLM_API_BASE:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - artifacts:/app/artifacts
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./web
+    environment:
+      BACKEND_URL: http://api:8000
+      AUTH_MODE: local
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  artifacts:

@@ -19,3 +19,5 @@ data/generated/
 *.log
 .DS_Store
 tests/.artifacts/
+!.env.example
+!.env.compose.example
