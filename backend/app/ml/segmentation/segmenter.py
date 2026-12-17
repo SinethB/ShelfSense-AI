@@ -121,14 +121,18 @@ def segment_products(features: pd.DataFrame, seed: int = 42) -> tuple[pd.DataFra
     names = {}
     for lab, g in f[f["cluster_label"] >= 0].groupby("cluster_label"):
         names[lab] = name_segment(g[FEATURE_COLS].median(), q75)
-    f["segment"] = [
-        names[lab] if lab >= 0 else name_segment(row[FEATURE_COLS], q75) for lab, (_, row) in zip(labels, f.iterrows(), strict=True)
-    ]
+    # A cluster's name describes its median product. Keep it for a member only when the member's own
+    # figures agree; otherwise name the product from its own characteristics, so every label (and its
+    # rationale) is true for the product it is attached to.
+    own = [name_segment(row[FEATURE_COLS], q75) for _, row in f.iterrows()]
+    f["segment"] = [names[lab] if lab >= 0 and names[lab] == mine else mine for lab, mine in zip(labels, own, strict=True)]
+    agreement = float(np.mean([lab >= 0 and names[lab] == mine for lab, mine in zip(labels, own, strict=True)]))
     f["rationale"] = [rationale(r, r["segment"]) for _, r in f.iterrows()]
     meta = {
         "algorithm": algo,
         "clusters": int(len(set(labels)) - (1 if -1 in labels else 0)),
         "noise_points": int((labels == -1).sum()),
+        "cluster_label_agreement": round(agreement, 3),
         "segment_counts": f["segment"].value_counts().to_dict(),
     }
     return f, meta
