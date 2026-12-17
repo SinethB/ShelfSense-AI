@@ -52,3 +52,12 @@ def test_cross_tenant_product_reference_rejected(owner, outsider):
     obr = outsider.get("/api/v1/branches").json()[0]["id"]
     r = outsider.post("/api/v1/inventory/adjustments", json={"branch_id": obr, "product_id": pid, "quantity_delta": "5", "reason": "steal"})
     assert r.status_code == 404
+
+
+def test_audit_log_is_append_only(owner, migrated_db):
+    with migrated_db.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM audit_logs")).scalar_one() > 0  # business + branches were audited
+        assert not c.execute(text("SELECT has_table_privilege('shelfsense_app', 'audit_logs', 'DELETE')")).scalar_one()
+    for stmt in ("UPDATE audit_logs SET action = 'edited'", "DELETE FROM audit_logs"):
+        with pytest.raises(DBAPIError, match="append-only"), migrated_db.begin() as c:
+            c.execute(text(stmt))

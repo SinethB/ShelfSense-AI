@@ -21,3 +21,4 @@ data/generated/
 tests/.artifacts/
 !.env.example
 !.env.compose.example
+backend/tests/.artifacts/
