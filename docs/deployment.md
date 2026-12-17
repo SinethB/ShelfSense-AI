@@ -30,8 +30,14 @@ You need about 30 minutes. Keep a scratch note open for the values marked ✎.
    Singapore, `ap-southeast-1`). Choose a strong database password and save it ✎ `DB_PASSWORD`.
 2. Project Settings → API (or the **Connect** button), then save:
    - ✎ `SUPABASE_URL`: `https://<project-ref>.supabase.co`
-   - ✎ `SUPABASE_ANON_KEY`: the **anon / publishable** key. It's public by design. Never copy the
-     **service_role / secret** key anywhere in this setup.
+   - ✎ `SUPABASE_ANON_KEY`: the **publishable** key (`sb_publishable_…`, Project Settings → API
+     Keys). It's public by design. The legacy `anon` key also works, but Supabase is retiring
+     legacy keys. Never copy a **secret** (`sb_secret_…`) or legacy **service_role** key anywhere
+     in this setup.
+   - Project Settings → **JWT Keys**: the current key should be an asymmetric one (ECC P-256 or
+     RSA). If it says **Legacy HS256 (shared secret)**, create a standby ECC (P-256) key and
+     **rotate** to it. The API then verifies sign-ins through the project's public JWKS and never
+     needs a shared secret.
 3. **Connect → Session pooler**, then save the connection string. It looks like:
    `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres`
 
