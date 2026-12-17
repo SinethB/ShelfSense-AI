@@ -1,117 +1,181 @@
-# Deployment
+# Deployment: Supabase + Render (free tiers)
 
-The target is free tiers: **Supabase** (Postgres and Auth), **Render** (API, plus the web app if
-you like), **Vercel** (an alternative host for the web app) and **Expo EAS** (mobile builds).
+```
+GitHub ──► Render: shelfsense-web (Next.js)  ──►  Render: shelfsense-api (FastAPI)
+   │                                                  │  DATABASE_APP_URL (shelfsense_app, RLS applies)
+   └─► GitHub Actions "Database" workflow ──────────► Supabase Postgres  +  Supabase Auth
+        migrations, demo seed, nightly refresh           DATABASE_URL (owner) lives only here
+        (DATABASE_URL + DATABASE_APP_URL)
+```
 
-> The Supabase steps below follow the platform's documented features but have not been run
-> against a live project as part of this repo's checks. The Docker images, migrations, role setup
-> and the compose stack were verified locally.
+Why it is split this way:
 
-Before you start: use synthetic or properly authorised data only. Real business data needs the
-owning organisation's explicit permission, and a deployment that holds it should not be public.
+- Render's free instances don't run pre-deploy commands, have 512 MB of RAM and 0.1 CPU, and
+  sleep when idle. Migrations, seeding and scheduled forecast refreshes therefore run on GitHub's
+  runners.
+- The live API never holds the owner credentials. It only has the RLS-restricted
+  `shelfsense_app` login.
+- Supabase's direct database host is IPv6-only, and Render and GitHub runners connect over IPv4.
+  Both connection strings must use Supabase's **session pooler**.
 
-## 1. Supabase
+Use synthetic or properly authorised data only. Don't load real business data into a public demo.
 
-1. Create a project. Note the project URL and the **anon** key (Settings → API). The anon key is
-   public by design. Never put the **service-role** key in any client, env file or repo.
+You need about 30 minutes. Keep a scratch note open for the values marked ✎.
 
-2. **Create the runtime role.** In the SQL editor, run `database/roles.sql` after replacing the
-   placeholder password with a long random one. The role is `NOSUPERUSER NOBYPASSRLS` and does not
-   own the tables, which is what makes Row Level Security apply to the API.
+---
 
-3. **Keep the Data API away from these tables.** Supabase exposes the `public` schema to the
-   `anon` and `authenticated` roles through its REST API. ShelfSense's RLS policies depend on
-   settings that only the API sets, so those roles would see no rows. Still, as defence in depth,
-   either remove `public` from the exposed schemas (Settings → API) or revoke their access:
+## 1. Supabase project
 
-   ```sql
-   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
-   REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
-   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
-   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-   ```
+1. Create a project at supabase.com. Pick the region nearest your users (for Sri Lanka:
+   Singapore, `ap-southeast-1`). Choose a strong database password and save it ✎ `DB_PASSWORD`.
+2. Project Settings → API (or the **Connect** button), then save:
+   - ✎ `SUPABASE_URL`: `https://<project-ref>.supabase.co`
+   - ✎ `SUPABASE_ANON_KEY`: the **anon / publishable** key. It's public by design. Never copy the
+     **service_role / secret** key anywhere in this setup.
+3. **Connect → Session pooler**, then save the connection string. It looks like:
+   `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres`
 
-4. **Connection strings** (Settings → Database). Both use the `postgresql+psycopg://` scheme and
-   `?sslmode=require`:
-   - `DATABASE_URL`: the `postgres` owner user, used only for migrations. Use the direct
-     connection or the session pooler, not the transaction pooler.
-   - `DATABASE_APP_URL`: the `shelfsense_app` user. On the pooler the user name takes the form
-     `shelfsense_app.<project-ref>`. The API uses transaction-local settings, so the session
-     pooler is the safe choice.
+### Create the runtime role
 
-5. **Auth.** Enable email and password sign-in. The app has no public sign-up screen: create users
-   in the dashboard (Authentication → Users) or invite them. On first sign-in, the API creates the
-   user record from the verified token. The user then creates a business in Settings, or an admin
-   adds them to one by email.
+Generate a password with letters and digits only (no characters that need URL-encoding). For
+example, run `openssl rand -hex 24` on your machine. Save it as ✎ `APP_DB_PASSWORD`.
 
-## 2. API on Render
+In **SQL Editor**, run this with your password in place of the placeholder:
 
-`render.yaml` is a Blueprint: New → Blueprint → select the repo. It builds `backend/Dockerfile`,
-runs `alembic upgrade head` before each deploy, and checks `/health`.
+```sql
+CREATE ROLE shelfsense_app LOGIN PASSWORD 'APP_DB_PASSWORD_HERE'
+  NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+```
 
-| Variable | Value |
+This is `database/roles.sql`. The role doesn't own the tables and cannot bypass Row Level Security.
+Create it **before** the first migration, which grants it table access.
+
+### Build the two connection strings
+
+Use the session-pooler host from step 3, and add `+psycopg` and `?sslmode=require`:
+
+```
+✎ DATABASE_URL     = postgresql+psycopg://postgres.<project-ref>:<DB_PASSWORD>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+✎ DATABASE_APP_URL = postgresql+psycopg://shelfsense_app.<project-ref>:<APP_DB_PASSWORD>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+```
+
+Note the `.<project-ref>` suffix on **both** user names. Without it the pooler answers
+"Tenant or user not found". If `DB_PASSWORD` contains `@ : / ? # %`, URL-encode it, or reset it
+to a letters-and-digits password.
+
+### Auth settings
+
+- Authentication → Sign In / Providers: keep **Email** enabled. Turn **off** "Allow new users to
+  sign up", because users are added by you, not by the public.
+- Authentication → Users → **Add user** → "Create new user" with an email and password, and tick
+  "Auto Confirm User". Save ✎ `OWNER_EMAIL` and the user's **UID** ✎ `OWNER_USER_ID`.
+
+## 2. GitHub: secrets and the database workflow
+
+In the repository: **Settings → Environments → New environment** named `production`. Then:
+
+| Where | Name | Value |
+| --- | --- | --- |
+| `production` environment → Environment secrets | `DATABASE_URL` | ✎ owner session-pooler string |
+| `production` environment → Environment secrets | `DATABASE_APP_URL` | ✎ `shelfsense_app` session-pooler string |
+| Settings → Secrets and variables → Actions → **Variables** (repository) | `SUPABASE_URL` | ✎ `https://<project-ref>.supabase.co` |
+
+Then go to **Actions → Database → Run workflow**:
+
+1. **task: `migrate`**. This creates the schema, RLS policies and grants, and revokes Supabase's
+   `anon` and `authenticated` API roles from every application table (migration `0004`).
+2. **task: `seed-demo`**, with `owner_email` = ✎ `OWNER_EMAIL` and `owner_user_id` =
+   ✎ `OWNER_USER_ID`. This creates a demo business owned by your Supabase user, imports
+   synthetic data through the real ETL (120 products × 3 branches × 480 days) and trains all
+   models. It takes about 3 to 5 minutes. The log prints `Business <uuid> for <email>`: save
+   ✎ `BUSINESS_ID`.
+
+   Skip this step for a real business: sign in, create the business in Settings and import your
+   own files.
+
+## 3. Render: API and web
+
+1. render.com → **New → Blueprint** → connect GitHub → pick this repo. Render reads
+   `render.yaml` and proposes two free web services, `shelfsense-api` and `shelfsense-web`.
+2. Fill in the values it asks for:
+
+   **shelfsense-api**
+
+   | Key | Value |
+   | --- | --- |
+   | `SUPABASE_URL` | ✎ `SUPABASE_URL` |
+   | `DATABASE_APP_URL` | ✎ `DATABASE_APP_URL` (the restricted role, **not** the owner) |
+   | `CORS_ORIGINS` | `["https://shelfsense-web.onrender.com"]` (fix it in step 4 if Render picks another URL) |
+   | `LLM_API_BASE`, `LLM_MODEL`, `LLM_API_KEY` | Leave empty unless you have an OpenAI-compatible endpoint. The assistant works without one |
+
+   **shelfsense-web**
+
+   | Key | Value |
+   | --- | --- |
+   | `BACKEND_URL` | `https://shelfsense-api.onrender.com` (fix it in step 4 if different) |
+   | `SUPABASE_URL` | ✎ `SUPABASE_URL` |
+   | `SUPABASE_ANON_KEY` | ✎ `SUPABASE_ANON_KEY` |
+
+   The blueprint already sets `APP_ENV=production`, `AUTH_MODE=supabase` and a generated
+   `LOCAL_JWT_SECRET`.
+3. **Apply.** The first Docker builds take several minutes.
+4. Check the real service URLs at the top of each service page. If they differ from the defaults,
+   update `CORS_ORIGINS` (API) and `BACKEND_URL` (web). Saving an environment variable redeploys
+   the service.
+
+## 4. Check it works
+
+1. `https://<api>/health` returns `{"status":"ok"}`. The first request after idle can take about a
+   minute while the free instance wakes. `/docs` and `/openapi.json` return 404 in production, as intended.
+2. Open `https://<web>/`. You should land on the sign-in page. Sign in with ✎ `OWNER_EMAIL` and the
+   password you set.
+3. You should see the demo business, with the shelf wall, KPIs, reorders and the assistant.
+
+If sign-in fails:
+
+| Symptom | Likely cause |
 | --- | --- |
-| `APP_ENV` | `production` (set by the blueprint) |
-| `AUTH_MODE` | `supabase` |
-| `SUPABASE_URL` | `https://<project-ref>.supabase.co` (tokens are verified through its JWKS) |
-| `SUPABASE_JWT_SECRET` | Only for legacy HS256 projects |
-| `DATABASE_URL` | Owner connection string from step 1.4 |
-| `DATABASE_APP_URL` | `shelfsense_app` connection string from step 1.4 |
-| `CORS_ORIGINS` | JSON list of web origins, e.g. `["https://shelfsense.vercel.app"]` |
-| `LOCAL_JWT_SECRET` | Generated by the blueprint. Unused in supabase mode, but keeps a default value from ever being live |
-| `LLM_API_BASE`, `LLM_MODEL`, `LLM_API_KEY` | Optional. Any OpenAI-compatible endpoint. Only aggregated figures are sent |
+| "Invalid login credentials" | Wrong password, or the user isn't confirmed (Supabase → Users) |
+| Signed in but no business | `owner_user_id` in the seed run wasn't this user's UID. Re-run `seed-demo` with the right UID |
+| 502 or "service unavailable" on every page | API asleep or crashed. Check the API's Logs on Render. A startup error naming a setting means a missing env var |
+| API log: `Tenant or user not found` | The connection-string user name is missing `.<project-ref>` |
+| API log: `password authentication failed for user "shelfsense_app"` | Password mismatch between the `CREATE ROLE` and `DATABASE_APP_URL` |
 
-In production the API refuses to start with local auth, without `SUPABASE_URL` or
-`DATABASE_APP_URL`, or with a wildcard CORS origin. The free plan sleeps when idle, so the first request after a pause is slow. Trained model
-files live on the instance disk and are rebuilt by the next pipeline run after a redeploy.
+## 5. Operating it
 
-## 3. Web
+- **New migrations**: after merging code that adds one, run **Database → migrate** before or right
+  after Render redeploys.
+- **Nightly forecast refresh**: add a repository **variable** `REFRESH_BUSINESS_ID` =
+  ✎ `BUSINESS_ID`. The workflow then refreshes forecasts every night at 01:47 Sri Lanka time on
+  GitHub's runner. You can also run **Database → refresh-forecasts** by hand.
+- **"Refresh forecasts" button**: it works on the free instance (measured peak ≈ 430 MB for the
+  full demo, against a 512 MB limit), but it is slow on 0.1 CPU and leaves little memory headroom.
+  Prefer the workflow for large datasets.
+- **Free-tier sleep**: Render free services sleep after inactivity, and Supabase pauses free
+  projects that see no activity for a while (about a week). The nightly refresh queries the
+  database every day, but check Supabase's current policy if the demo must stay up.
+- **Adding people**: create them in Supabase → Authentication → Users. They sign in once, then an
+  admin adds them in ShelfSense → Settings → Members.
 
-**On Vercel**: import the repo with root directory `web`. **On Render**: the blueprint's
-`shelfsense-web` service builds `web/Dockerfile`.
-
-| Variable | Value |
-| --- | --- |
-| `BACKEND_URL` | The API's `https://` URL (enforced in production) |
-| `AUTH_MODE` | `supabase` |
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | From step 1. Used only on the server, for the password sign-in |
-
-The browser never receives a token or key. Sessions are `__Host-` httpOnly cookies set by the web
-server. Add the web origin to the API's `CORS_ORIGINS`. Strictly speaking, CORS is needed only for
-the mobile app and direct API use, because the web app calls the API from its own server.
-
-## 4. Mobile (Expo EAS)
+## Mobile (Expo)
 
 Set these in `mobile/.env` or as EAS environment variables. Everything prefixed `EXPO_PUBLIC_` is
 bundled into the app, so use public values only:
 
 ```
-EXPO_PUBLIC_API_URL=https://<your-api>
+EXPO_PUBLIC_API_URL=https://<api>
 EXPO_PUBLIC_AUTH_MODE=supabase
 EXPO_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key>
 ```
 
-```bash
-cd mobile && npx eas-cli build --platform android --profile preview
-```
+Run `npx expo start` with Expo Go, or build with `npx eas-cli build --platform android --profile
+preview`. Release builds refuse a non-`https` API URL.
 
-Release builds refuse a non-`https` API URL.
+## Alternatives
 
-## 5. After deploying
-
-1. Sign in, then create a business and branches in Settings.
-2. Import products, then sales, then purchases and stock counts from the Imports page.
-3. On the Models page, choose "Refresh forecasts". Check the backtest table before relying on any
-   forecast: if the model doesn't beat the baselines on your data, the pipeline uses the baseline
-   instead.
-4. To schedule nightly refreshes, add a Render Cron Job or a GitHub Actions schedule that calls
-   `POST /api/v1/ml/forecast/run` with a service user's token and business id. Keep that token in
-   the scheduler's secret store.
-
-## Self-hosting with Docker Compose
-
-`docker-compose.yml` runs Postgres, the migrations, the API and the web app on one machine. The
-ports bind to `127.0.0.1`, so put a TLS reverse proxy (Caddy, nginx) in front before exposing it.
-It uses local auth for demos. For real users, switch it to `AUTH_MODE=supabase` and
-`APP_ENV=production`.
+- **Web on Vercel**: import the repo with root directory `web` and the same three web variables.
+  Then put the Vercel URL in the API's `CORS_ORIGINS`.
+- **Self-hosting**: `docker-compose.yml` runs everything on one machine with local auth. Its ports
+  bind to `127.0.0.1`, so put a TLS reverse proxy in front, and switch to
+  `AUTH_MODE=supabase` / `APP_ENV=production` for real users.

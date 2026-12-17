@@ -8,17 +8,15 @@ services:
     rootDir: backend
     plan: free
     healthCheckPath: /health
-    # Runs `alembic upgrade head` as the owner role before each deploy (needs a plan with pre-deploy
-    # commands; on the free plan run it from your machine instead, see docs/deployment.md).
-    preDeployCommand: alembic upgrade head
+    # Migrations are not run here: free instances don't run pre-deploy commands. Run the
+    # "Database" GitHub Actions workflow (task: migrate) before deploying a new migration.
+    # On a paid instance type you can add `preDeployCommand: alembic upgrade head` instead.
     envVars:
       - key: APP_ENV
         value: production
       - key: AUTH_MODE
         value: supabase
       - key: SUPABASE_URL
-        sync: false
-      - key: DATABASE_URL # owner role, migrations only
         sync: false
       - key: DATABASE_APP_URL # shelfsense_app role: no superuser, no BYPASSRLS
         sync: false

@@ -35,6 +35,7 @@ app = FastAPI(
     description="Inventory decision intelligence for small and medium retailers.",
     lifespan=lifespan,
     docs_url="/docs" if settings.app_env != "production" else None,
+    openapi_url="/openapi.json" if settings.app_env != "production" else None,
     redoc_url=None,
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)

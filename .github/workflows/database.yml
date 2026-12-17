@@ -1,0 +1,95 @@
+# One-off and scheduled database jobs against the deployed (Supabase) database.
+#
+# Render's free plan doesn't run pre-deploy commands and has very little CPU, so migrations,
+# demo seeding and forecast refreshes run here instead. Connection strings live in the
+# `production` environment's secrets (Settings -> Environments), never in the repo.
+#
+#   Secrets: DATABASE_URL      owner role, via the Supabase *session pooler*
+#            DATABASE_APP_URL  shelfsense_app role, via the session pooler
+#   Variables (repository level): SUPABASE_URL         https://<project-ref>.supabase.co
+#                                 REFRESH_BUSINESS_ID  optional: business refreshed nightly
+name: Database
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        options: [migrate, seed-demo, refresh-forecasts]
+        default: migrate
+      owner_email:
+        description: "seed-demo: the Supabase user's email"
+        required: false
+      owner_user_id:
+        description: "seed-demo: the Supabase user's UID (Authentication -> Users)"
+        required: false
+      business_id:
+        description: "refresh-forecasts: business id (blank = REFRESH_BUSINESS_ID variable)"
+        required: false
+  schedule:
+    - cron: "17 20 * * *" # 01:47 Asia/Colombo: nightly forecast refresh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # The nightly run only does something once REFRESH_BUSINESS_ID is set.
+    if: github.event_name == 'workflow_dispatch' || vars.REFRESH_BUSINESS_ID != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      APP_ENV: production
+      AUTH_MODE: supabase
+      LOG_JSON: "true"
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_APP_URL: ${{ secrets.DATABASE_APP_URL }}
+      MODEL_ARTIFACT_DIR: /tmp/shelfsense/artifacts # discarded; results are stored in the database
+      SEED_OUTPUT_DIR: /tmp/shelfsense/seed
+      # Inputs go through env vars, never straight into scripts (avoids shell injection).
+      TASK: ${{ github.event_name == 'schedule' && 'refresh-forecasts' || inputs.task }}
+      OWNER_EMAIL: ${{ inputs.owner_email }}
+      OWNER_USER_ID: ${{ inputs.owner_user_id }}
+      BUSINESS_ID: ${{ inputs.business_id || vars.REFRESH_BUSINESS_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Check configuration
+        run: |
+          test -n "$DATABASE_URL" || { echo "::error::Secret DATABASE_URL is not set in the production environment"; exit 1; }
+          test -n "$DATABASE_APP_URL" || { echo "::error::Secret DATABASE_APP_URL is not set in the production environment"; exit 1; }
+          test -n "$SUPABASE_URL" || { echo "::error::Variable SUPABASE_URL is not set in the production environment"; exit 1; }
+
+      - name: Migrate (always first; a no-op when up to date)
+        run: alembic upgrade head
+
+      - name: Seed demo data
+        if: env.TASK == 'seed-demo'
+        run: |
+          uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          [[ "$OWNER_USER_ID" =~ $uuid_re ]] || { echo "::error::owner_user_id must be the Supabase user's UID"; exit 1; }
+          [[ "$OWNER_EMAIL" == *@* ]] || { echo "::error::owner_email is required"; exit 1; }
+          python -m scripts.seed_demo --email "$OWNER_EMAIL" --user-id "$OWNER_USER_ID"
+
+      - name: Refresh forecasts
+        if: env.TASK == 'refresh-forecasts'
+        run: |
+          uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          [[ "$BUSINESS_ID" =~ $uuid_re ]] || { echo "::error::Set business_id (or the REFRESH_BUSINESS_ID variable) to a business UUID"; exit 1; }
+          python -m app.workers.prediction_jobs "$BUSINESS_ID"

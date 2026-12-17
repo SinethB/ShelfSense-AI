@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -50,6 +51,11 @@ def _import(tenant: Tenant, kind: str, df: pd.DataFrame, name: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--email", default="demo@shelfsense.dev")
+    ap.add_argument(
+        "--user-id",
+        type=uuid.UUID,
+        help="Owner's user id. Use the Supabase Auth user's UUID in supabase mode; defaults to the local-mode id for --email",
+    )
     ap.add_argument("--business", default="Lanka Hardware & Tile Centre (Demo)")
     ap.add_argument("--products", type=int, default=120)
     ap.add_argument("--days", type=int, default=480)
@@ -58,7 +64,7 @@ def main() -> None:
     args = ap.parse_args()
     configure_logging("WARNING")
 
-    principal = Principal(user_id=local_user_id(args.email), email=args.email.lower())
+    principal = Principal(user_id=args.user_id or local_user_id(args.email), email=args.email.lower())
     with tenant_session(None, principal.user_id) as db:
         tenancy.ensure_user(db, principal, "Demo Owner")
         business = tenancy.create_business(db, principal, BusinessCreate(name=args.business), None)
