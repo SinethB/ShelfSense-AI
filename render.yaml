@@ -7,6 +7,7 @@ services:
     runtime: docker
     rootDir: backend
     plan: free
+    region: singapore # nearest Render region to Sri Lanka and to the Supabase project; fixed at creation
     healthCheckPath: /health
     # Migrations are not run here: free instances don't run pre-deploy commands. Run the
     # "Database" GitHub Actions workflow (task: migrate) before deploying a new migration.
@@ -36,6 +37,7 @@ services:
     runtime: docker
     rootDir: web
     plan: free
+    region: singapore # nearest Render region to Sri Lanka and to the Supabase project; fixed at creation
     envVars:
       - key: AUTH_MODE
         value: supabase
