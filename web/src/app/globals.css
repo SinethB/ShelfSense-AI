@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+/*
+ * ShelfSense design tokens.
+ * Porcelain ground, slate ink, grout rules, cobalt glaze for actions.
+ * Stock states: moss (healthy), ochre (watch), brick (critical), cobalt-pale (overstock).
+ */
+@theme {
+  --color-porcelain: #edf0ee;
+  --color-glaze: #fafbfa;
+  --color-ink: #1c2730;
+  --color-ink-soft: #4a5862;
+  --color-ink-faint: #75838c;
+  --color-grout: #cbd2ce;
+  --color-grout-soft: #dfe4e1;
+  --color-cobalt: #1f4fd1;
+  --color-cobalt-deep: #173c9e;
+  --color-cobalt-pale: #dbe4fa;
+  --color-moss: #2e7d5b;
+  --color-moss-pale: #d7ebe1;
+  --color-ochre: #b97c0e;
+  --color-ochre-pale: #f6e8c8;
+  --color-brick: #c0392b;
+  --color-brick-pale: #f6dad6;
+
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-tile: 3px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--color-porcelain);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-cobalt);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-cobalt-pale);
+  }
+}
+
+@layer utilities {
+  /* Condensed cut of Archivo, used for figures and page titles. */
+  .cond {
+    font-stretch: 68%;
+  }
+  .semi-cond {
+    font-stretch: 84%;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* The shelf wall: one tile per product and branch, separated by grout. */
+.shelf-wall {
+  display: grid;
+  gap: 3px;
+  background: var(--color-grout);
+  padding: 3px;
+  border-radius: 6px;
+}
+
+.shelf-tile {
+  aspect-ratio: 1;
+  border-radius: var(--radius-tile);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.shelf-tile:hover,
+.shelf-tile:focus-visible {
+  transform: scale(1.35);
+  position: relative;
+  z-index: 2;
+  outline-offset: 1px;
+}
+
+@keyframes lay-tile {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* The one orchestrated moment: tiles are laid row by row on first load. */
+.shelf-wall.is-laying .shelf-tile {
+  animation: lay-tile 260ms ease-out backwards;
+  animation-delay: calc(var(--row, 0) * 45ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-wall.is-laying .shelf-tile {
+    animation: none;
+  }
+  .shelf-tile,
+  .shelf-tile:hover {
+    transition: none;
+    transform: none;
+  }
+}
+
+dialog::backdrop {
+  background: rgb(28 39 48 / 0.35);
+}

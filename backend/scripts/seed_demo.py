@@ -1,6 +1,6 @@
 """Seed a demo business with Dataset A (synthetic) through the real ETL pipeline, then run the models.
 
-    python -m scripts.seed_demo --email demo@shelfsense.local --products 120 --days 480
+    python -m scripts.seed_demo --email demo@shelfsense.dev --products 120 --days 480
 
 Writes the generated CSVs to ../data/generated/ so you can also try the upload screens.
 """
@@ -48,7 +48,7 @@ def _import(tenant: Tenant, kind: str, df: pd.DataFrame, name: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--email", default="demo@shelfsense.local")
+    ap.add_argument("--email", default="demo@shelfsense.dev")
     ap.add_argument("--business", default="Lanka Hardware & Tile Centre (Demo)")
     ap.add_argument("--products", type=int, default=120)
     ap.add_argument("--days", type=int, default=480)
